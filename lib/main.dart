@@ -3,7 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 
 import 'firebase_options.dart';
 import 'screens/auth/login_page.dart';
-import 'screens/staff/staff_page.dart';
+import 'screens/staff/staff_login_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -70,7 +70,6 @@ class HomePage extends StatelessWidget {
               style: TextStyle(fontSize: 16, color: Colors.grey),
             ),
             const SizedBox(height: 45),
-
             SizedBox(
               width: double.infinity,
               height: 60,
@@ -89,9 +88,7 @@ class HomePage extends StatelessWidget {
                 ),
               ),
             ),
-
             const SizedBox(height: 20),
-
             SizedBox(
               width: double.infinity,
               height: 60,
@@ -99,7 +96,9 @@ class HomePage extends StatelessWidget {
                 onPressed: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (context) => const StaffPage()),
+                    MaterialPageRoute(
+                      builder: (context) => const StaffLoginPage(),
+                    ),
                   );
                 },
                 icon: const Icon(Icons.medical_services),

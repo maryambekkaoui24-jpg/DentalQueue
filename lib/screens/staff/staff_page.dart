@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class StaffPage extends StatefulWidget {
@@ -12,12 +13,75 @@ class _StaffPageState extends State<StaffPage> {
   final FirebaseFirestore firestore = FirebaseFirestore.instance;
 
   String selectedStatus = 'en_attente';
+  DateTime selectedDay = DateTime.now();
 
-  Future<void> updateTicketStatus(String ticketId, String status) async {
+  String get dayKey {
+    final d = selectedDay;
+    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  }
+
+  String get dayLabel {
+    final d = selectedDay;
+    return '${d.day.toString().padLeft(2, '0')}/'
+        '${d.month.toString().padLeft(2, '0')}/'
+        '${d.year}';
+  }
+
+  Query<Map<String, dynamic>> ticketsQuery(String status) {
+    return firestore
+        .collection('tickets')
+        .where('dateKey', isEqualTo: dayKey)
+        .where('statut', isEqualTo: status);
+  }
+
+  Future<void> pickDay() async {
+    final now = DateTime.now();
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: selectedDay,
+      firstDate: DateTime(now.year - 1),
+      lastDate: now.add(const Duration(days: 365)),
+      helpText: 'Choisir le jour à afficher',
+      cancelText: 'Annuler',
+      confirmText: 'Confirmer',
+    );
+
+    if (picked != null) {
+      setState(() {
+        selectedDay = picked;
+      });
+    }
+  }
+
+  Future<void> markServing(String dateKey, int number) async {
+    final ref = firestore.collection('counters').doc('serving_$dateKey');
+
+    await firestore.runTransaction((tx) async {
+      final snap = await tx.get(ref);
+      final current = (snap.data()?['value'] as num?)?.toInt() ?? 0;
+
+      if (number > current) {
+        tx.set(ref, {'value': number}, SetOptions(merge: true));
+      }
+    });
+  }
+
+  Future<void> updateTicketStatus(
+    QueryDocumentSnapshot<Map<String, dynamic>> document,
+    String status,
+  ) async {
     try {
-      await firestore.collection('tickets').doc(ticketId).update({
+      final data = document.data();
+
+      await firestore.collection('tickets').doc(document.id).update({
         'statut': status,
       });
+
+      if (status == 'en_consultation') {
+        final key = (data['dateKey'] as String?) ?? dayKey;
+        await markServing(key, getTicketNumber(data));
+      }
 
       if (!mounted) return;
 
@@ -42,10 +106,7 @@ class _StaffPageState extends State<StaffPage> {
 
   Future<void> callNextPatient() async {
     try {
-      final snapshot = await firestore
-          .collection('tickets')
-          .where('statut', isEqualTo: 'en_attente')
-          .get();
+      final snapshot = await ticketsQuery('en_attente').get();
 
       if (snapshot.docs.isEmpty) {
         if (!mounted) return;
@@ -53,7 +114,6 @@ class _StaffPageState extends State<StaffPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Aucun patient en attente')),
         );
-
         return;
       }
 
@@ -61,16 +121,12 @@ class _StaffPageState extends State<StaffPage> {
         snapshot.docs,
       );
 
-      docs.sort((a, b) {
-        final aNumber = (a.data()['ticketNumber'] ?? 0) as int;
-        final bNumber = (b.data()['ticketNumber'] ?? 0) as int;
+      docs.sort(
+        (a, b) =>
+            getTicketNumber(a.data()).compareTo(getTicketNumber(b.data())),
+      );
 
-        return aNumber.compareTo(bNumber);
-      });
-
-      final nextPatient = docs.first;
-
-      await updateTicketStatus(nextPatient.id, 'en_consultation');
+      await updateTicketStatus(docs.first, 'en_consultation');
     } catch (e) {
       if (!mounted) return;
 
@@ -86,19 +142,33 @@ class _StaffPageState extends State<StaffPage> {
   int getTicketNumber(Map<String, dynamic> data) {
     final value = data['ticketNumber'];
 
-    if (value is int) {
-      return value;
-    }
-
-    if (value is num) {
-      return value.toInt();
-    }
+    if (value is num) return value.toInt();
 
     return 0;
   }
 
+  String getPatientName(Map<String, dynamic> data) {
+    final name = data['nom']?.toString().trim() ?? '';
+
+    if (name.isNotEmpty) return name;
+
+    return 'Nom non renseigné';
+  }
+
+  String getPhone(Map<String, dynamic> data) {
+    final phone = data['telephone']?.toString().trim() ?? '';
+
+    if (phone.isNotEmpty) return phone;
+
+    return 'Téléphone non renseigné';
+  }
+
   String getEmail(Map<String, dynamic> data) {
-    return data['email']?.toString() ?? 'Patient';
+    final email = data['email']?.toString().trim() ?? '';
+
+    if (email.isNotEmpty) return email;
+
+    return 'E-mail non renseigné';
   }
 
   String getStatusLabel(String status) {
@@ -184,26 +254,21 @@ class _StaffPageState extends State<StaffPage> {
     final data = document.data();
 
     final ticketNumber = getTicketNumber(data);
+    final name = getPatientName(data);
+    final phone = getPhone(data);
     final email = getEmail(data);
     final status = data['statut']?.toString() ?? 'en_attente';
 
-    Timestamp? timestamp;
-
-    if (data['date'] is Timestamp) {
-      timestamp = data['date'] as Timestamp;
-    }
-
     String dateText = '';
 
-    if (timestamp != null) {
-      final date = timestamp.toDate();
+    if (data['date'] is Timestamp) {
+      final date = (data['date'] as Timestamp).toDate();
 
       dateText =
+          'Rendez-vous le '
           '${date.day.toString().padLeft(2, '0')}/'
           '${date.month.toString().padLeft(2, '0')}/'
-          '${date.year} à '
-          '${date.hour.toString().padLeft(2, '0')}:'
-          '${date.minute.toString().padLeft(2, '0')}';
+          '${date.year}';
     }
 
     final statusColor = getStatusColor(status);
@@ -251,17 +316,53 @@ class _StaffPageState extends State<StaffPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      email,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      name,
                       style: const TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.phone,
+                          size: 17,
+                          color: Color(0xFF168AAD),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            phone,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        const Icon(Icons.email, size: 16, color: Colors.grey),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            email,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 7),
                     Text(
-                      'Ticket N° ${ticketNumber.toString().padLeft(3, '0')}',
+                      'Ticket DQ-${ticketNumber.toString().padLeft(3, '0')}',
                       style: const TextStyle(color: Colors.grey, fontSize: 13),
                     ),
                     if (dateText.isNotEmpty) ...[
@@ -309,7 +410,7 @@ class _StaffPageState extends State<StaffPage> {
               height: 48,
               child: ElevatedButton.icon(
                 onPressed: () {
-                  updateTicketStatus(document.id, 'en_consultation');
+                  updateTicketStatus(document, 'en_consultation');
                 },
                 icon: const Icon(Icons.phone),
                 label: const Text(
@@ -331,7 +432,7 @@ class _StaffPageState extends State<StaffPage> {
               height: 48,
               child: ElevatedButton.icon(
                 onPressed: () {
-                  updateTicketStatus(document.id, 'termine');
+                  updateTicketStatus(document, 'termine');
                 },
                 icon: const Icon(Icons.check),
                 label: const Text(
@@ -370,16 +471,9 @@ class _StaffPageState extends State<StaffPage> {
     );
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> getTicketsStream() {
-    return firestore
-        .collection('tickets')
-        .where('statut', isEqualTo: selectedStatus)
-        .snapshots();
-  }
-
   Widget buildTicketsList() {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: getTicketsStream(),
+      stream: ticketsQuery(selectedStatus).snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(
@@ -413,14 +507,14 @@ class _StaffPageState extends State<StaffPage> {
           );
         }
 
-        final docs = snapshot.data?.docs ?? [];
+        final docs = List<QueryDocumentSnapshot<Map<String, dynamic>>>.from(
+          snapshot.data?.docs ?? [],
+        );
 
-        docs.sort((a, b) {
-          final aNumber = getTicketNumber(a.data());
-          final bNumber = getTicketNumber(b.data());
-
-          return aNumber.compareTo(bNumber);
-        });
+        docs.sort(
+          (a, b) =>
+              getTicketNumber(a.data()).compareTo(getTicketNumber(b.data())),
+        );
 
         if (docs.isEmpty) {
           return Center(
@@ -494,6 +588,17 @@ class _StaffPageState extends State<StaffPage> {
     );
   }
 
+  Widget buildCount(String status, String title, IconData icon, Color color) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: ticketsQuery(status).snapshots(),
+      builder: (context, snapshot) {
+        final count = snapshot.data?.docs.length ?? 0;
+
+        return buildStatCard(title, count, icon, color);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -505,12 +610,22 @@ class _StaffPageState extends State<StaffPage> {
         ),
         backgroundColor: const Color(0xFF168AAD),
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            onPressed: () async {
+              final navigator = Navigator.of(context);
+              await FirebaseAuth.instance.signOut();
+              navigator.popUntil((route) => route.isFirst);
+            },
+          ),
+        ],
       ),
       body: Column(
         children: [
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(15, 20, 15, 20),
+            padding: const EdgeInsets.fromLTRB(15, 12, 15, 20),
             decoration: const BoxDecoration(
               color: Color(0xFF168AAD),
               borderRadius: BorderRadius.only(
@@ -520,61 +635,46 @@ class _StaffPageState extends State<StaffPage> {
             ),
             child: Column(
               children: [
-                StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: firestore
-                      .collection('tickets')
-                      .where('statut', isEqualTo: 'en_attente')
-                      .snapshots(),
-                  builder: (context, waitingSnapshot) {
-                    final waitingCount = waitingSnapshot.data?.docs.length ?? 0;
-
-                    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      stream: firestore
-                          .collection('tickets')
-                          .where('statut', isEqualTo: 'en_consultation')
-                          .snapshots(),
-                      builder: (context, consultationSnapshot) {
-                        final consultationCount =
-                            consultationSnapshot.data?.docs.length ?? 0;
-
-                        return StreamBuilder<
-                          QuerySnapshot<Map<String, dynamic>>
-                        >(
-                          stream: firestore
-                              .collection('tickets')
-                              .where('statut', isEqualTo: 'termine')
-                              .snapshots(),
-                          builder: (context, finishedSnapshot) {
-                            final finishedCount =
-                                finishedSnapshot.data?.docs.length ?? 0;
-
-                            return Row(
-                              children: [
-                                buildStatCard(
-                                  'En attente',
-                                  waitingCount,
-                                  Icons.access_time,
-                                  Colors.orange,
-                                ),
-                                buildStatCard(
-                                  'Consultation',
-                                  consultationCount,
-                                  Icons.medical_services,
-                                  Colors.blue,
-                                ),
-                                buildStatCard(
-                                  'Terminés',
-                                  finishedCount,
-                                  Icons.check_circle,
-                                  Colors.green,
-                                ),
-                              ],
-                            );
-                          },
-                        );
-                      },
-                    );
-                  },
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: pickDay,
+                    icon: const Icon(
+                      Icons.calendar_today,
+                      color: Colors.white,
+                      size: 18,
+                    ),
+                    label: Text(
+                      'Jour : $dayLabel',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    buildCount(
+                      'en_attente',
+                      'En attente',
+                      Icons.access_time,
+                      Colors.orange,
+                    ),
+                    buildCount(
+                      'en_consultation',
+                      'Consultation',
+                      Icons.medical_services,
+                      Colors.blue,
+                    ),
+                    buildCount(
+                      'termine',
+                      'Terminés',
+                      Icons.check_circle,
+                      Colors.green,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 18),
                 SizedBox(
