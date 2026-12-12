@@ -30,7 +30,6 @@ class PatientPage extends StatelessWidget {
           ),
         ],
       ),
-
       body: user == null
           ? const Center(child: Text('Veuillez vous connecter'))
           : StreamBuilder<QuerySnapshot>(
@@ -38,7 +37,6 @@ class PatientPage extends StatelessWidget {
                   .collection('tickets')
                   .where('userId', isEqualTo: user.uid)
                   .snapshots(),
-
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return const Center(
@@ -68,19 +66,18 @@ class PatientPage extends StatelessWidget {
 
                 // Dernier ticket du patient
                 final myTicket = myTickets.first;
-
                 final myData = myTicket.data() as Map<String, dynamic>;
 
-                final myNumber = myData['ticketNumber'] ?? 0;
+                final int myNumber =
+                    (myData['ticketNumber'] as num?)?.toInt() ?? 0;
                 final myStatus = myData['statut'] ?? 'en_attente';
 
-                // Nombre de patients en attente avant moi
-                return StreamBuilder<QuerySnapshot>(
+                // Lecture du compteur public (autorisé par les règles Firestore)
+                return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
                   stream: FirebaseFirestore.instance
-                      .collection('tickets')
-                      .where('statut', isEqualTo: 'en_attente')
+                      .collection('counters')
+                      .doc('serving_current')
                       .snapshots(),
-
                   builder: (context, queueSnapshot) {
                     if (queueSnapshot.hasError) {
                       return const Center(
@@ -93,15 +90,11 @@ class PatientPage extends StatelessWidget {
                       return const Center(child: CircularProgressIndicator());
                     }
 
-                    final patientsBefore = queueSnapshot.data!.docs.where((
-                      ticket,
-                    ) {
-                      final data = ticket.data() as Map<String, dynamic>;
-
-                      final number = data['ticketNumber'] ?? 0;
-
-                      return number < myNumber;
-                    }).length;
+                    final servingData = queueSnapshot.data?.data();
+                    final int servingNumber =
+                        (servingData?['value'] as num?)?.toInt() ?? 0;
+                    final int patientsBefore =
+                        (myNumber - servingNumber - 1).clamp(0, 999);
 
                     return SingleChildScrollView(
                       padding: const EdgeInsets.all(20),
@@ -112,9 +105,7 @@ class PatientPage extends StatelessWidget {
                             size: 75,
                             color: Color(0xFF168AAD),
                           ),
-
                           const SizedBox(height: 12),
-
                           const Text(
                             'Bienvenue dans votre espace Patient',
                             textAlign: TextAlign.center,
@@ -123,16 +114,12 @@ class PatientPage extends StatelessWidget {
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-
                           const SizedBox(height: 8),
-
                           Text(
                             user.email ?? 'Patient',
                             style: const TextStyle(color: Colors.grey),
                           ),
-
                           const SizedBox(height: 25),
-
                           Card(
                             elevation: 3,
                             child: Padding(
@@ -143,9 +130,7 @@ class PatientPage extends StatelessWidget {
                                     'Votre numéro de ticket',
                                     style: TextStyle(fontSize: 17),
                                   ),
-
                                   const SizedBox(height: 12),
-
                                   Text(
                                     myNumber.toString().padLeft(3, '0'),
                                     style: const TextStyle(
@@ -154,17 +139,13 @@ class PatientPage extends StatelessWidget {
                                       color: Color(0xFF168AAD),
                                     ),
                                   ),
-
                                   const SizedBox(height: 15),
-
                                   _statusWidget(myStatus),
                                 ],
                               ),
                             ),
                           ),
-
                           const SizedBox(height: 20),
-
                           if (myStatus == 'en_attente') ...[
                             Card(
                               child: Padding(
@@ -176,9 +157,7 @@ class PatientPage extends StatelessWidget {
                                       size: 40,
                                       color: Colors.orange,
                                     ),
-
                                     const SizedBox(height: 10),
-
                                     Text(
                                       '$patientsBefore',
                                       style: const TextStyle(
@@ -187,7 +166,6 @@ class PatientPage extends StatelessWidget {
                                         color: Colors.orange,
                                       ),
                                     ),
-
                                     const Text(
                                       'Patients avant vous',
                                       style: TextStyle(fontSize: 16),
@@ -196,9 +174,7 @@ class PatientPage extends StatelessWidget {
                                 ),
                               ),
                             ),
-
                             const SizedBox(height: 15),
-
                             const Text(
                               'Veuillez patienter. Votre tour approche !',
                               textAlign: TextAlign.center,
@@ -208,8 +184,7 @@ class PatientPage extends StatelessWidget {
                               ),
                             ),
                           ],
-
-                          if (myStatus == 'en_cours')
+                          if (myStatus == 'en_consultation')
                             const Card(
                               child: Padding(
                                 padding: EdgeInsets.all(20),
@@ -233,7 +208,6 @@ class PatientPage extends StatelessWidget {
                                 ),
                               ),
                             ),
-
                           if (myStatus == 'termine')
                             const Card(
                               child: Padding(
@@ -258,9 +232,7 @@ class PatientPage extends StatelessWidget {
                                 ),
                               ),
                             ),
-
                           const SizedBox(height: 25),
-
                           SizedBox(
                             width: double.infinity,
                             height: 55,
@@ -292,16 +264,14 @@ class PatientPage extends StatelessWidget {
     String label;
 
     switch (status) {
-      case 'en_cours':
+      case 'en_consultation':
         color = Colors.blue;
         label = 'En consultation';
         break;
-
       case 'termine':
         color = Colors.green;
         label = 'Terminé';
         break;
-
       default:
         color = Colors.orange;
         label = 'En attente';
@@ -328,25 +298,17 @@ class PatientPage extends StatelessWidget {
               size: 75,
               color: Color(0xFF168AAD),
             ),
-
             const SizedBox(height: 15),
-
             const Text(
               'Bienvenue dans votre espace Patient',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               textAlign: TextAlign.center,
             ),
-
             const SizedBox(height: 10),
-
             Text(email),
-
             const SizedBox(height: 25),
-
             const Text('Vous n’avez pas encore de ticket.'),
-
             const SizedBox(height: 20),
-
             SizedBox(
               width: double.infinity,
               height: 55,
