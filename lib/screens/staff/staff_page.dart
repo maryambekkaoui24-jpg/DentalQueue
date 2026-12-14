@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class StaffPage extends StatefulWidget {
@@ -13,11 +14,21 @@ class _StaffPageState extends State<StaffPage> {
 
   String selectedStatus = 'en_attente';
 
-  Future<void> updateTicketStatus(String ticketId, String status) async {
+  Future<void> updateTicketStatus(
+    String ticketId,
+    String status, {
+    int? ticketNumber,
+  }) async {
     try {
       await firestore.collection('tickets').doc(ticketId).update({
         'statut': status,
       });
+
+      if (status == 'en_consultation' && ticketNumber != null) {
+        await firestore.collection('counters').doc('serving_current').set({
+          'value': ticketNumber,
+        });
+      }
 
       if (!mounted) return;
 
@@ -53,7 +64,6 @@ class _StaffPageState extends State<StaffPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Aucun patient en attente')),
         );
-
         return;
       }
 
@@ -62,15 +72,19 @@ class _StaffPageState extends State<StaffPage> {
       );
 
       docs.sort((a, b) {
-        final aNumber = (a.data()['ticketNumber'] ?? 0) as int;
-        final bNumber = (b.data()['ticketNumber'] ?? 0) as int;
-
+        final aNumber = getTicketNumber(a.data());
+        final bNumber = getTicketNumber(b.data());
         return aNumber.compareTo(bNumber);
       });
 
       final nextPatient = docs.first;
+      final nextNumber = getTicketNumber(nextPatient.data());
 
-      await updateTicketStatus(nextPatient.id, 'en_consultation');
+      await updateTicketStatus(
+        nextPatient.id,
+        'en_consultation',
+        ticketNumber: nextNumber,
+      );
     } catch (e) {
       if (!mounted) return;
 
@@ -85,15 +99,7 @@ class _StaffPageState extends State<StaffPage> {
 
   int getTicketNumber(Map<String, dynamic> data) {
     final value = data['ticketNumber'];
-
-    if (value is int) {
-      return value;
-    }
-
-    if (value is num) {
-      return value.toInt();
-    }
-
+    if (value is num) return value.toInt();
     return 0;
   }
 
@@ -182,22 +188,13 @@ class _StaffPageState extends State<StaffPage> {
 
   Widget buildTicketCard(QueryDocumentSnapshot<Map<String, dynamic>> document) {
     final data = document.data();
-
     final ticketNumber = getTicketNumber(data);
     final email = getEmail(data);
     final status = data['statut']?.toString() ?? 'en_attente';
 
-    Timestamp? timestamp;
-
-    if (data['date'] is Timestamp) {
-      timestamp = data['date'] as Timestamp;
-    }
-
     String dateText = '';
-
-    if (timestamp != null) {
-      final date = timestamp.toDate();
-
+    if (data['date'] is Timestamp) {
+      final date = (data['date'] as Timestamp).toDate();
       dateText =
           '${date.day.toString().padLeft(2, '0')}/'
           '${date.month.toString().padLeft(2, '0')}/'
@@ -309,7 +306,11 @@ class _StaffPageState extends State<StaffPage> {
               height: 48,
               child: ElevatedButton.icon(
                 onPressed: () {
-                  updateTicketStatus(document.id, 'en_consultation');
+                  updateTicketStatus(
+                    document.id,
+                    'en_consultation',
+                    ticketNumber: ticketNumber,
+                  );
                 },
                 icon: const Icon(Icons.phone),
                 label: const Text(
@@ -370,16 +371,12 @@ class _StaffPageState extends State<StaffPage> {
     );
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> getTicketsStream() {
-    return firestore
-        .collection('tickets')
-        .where('statut', isEqualTo: selectedStatus)
-        .snapshots();
-  }
-
   Widget buildTicketsList() {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: getTicketsStream(),
+      stream: firestore
+          .collection('tickets')
+          .where('statut', isEqualTo: selectedStatus)
+          .snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(
@@ -391,23 +388,9 @@ class _StaffPageState extends State<StaffPage> {
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(25),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.error_outline, size: 60, color: Colors.red),
-                  const SizedBox(height: 15),
-                  const Text(
-                    'Erreur lors du chargement des tickets',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    '${snapshot.error}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.grey),
-                  ),
-                ],
+              child: Text(
+                'Erreur lors du chargement : ${snapshot.error}',
+                textAlign: TextAlign.center,
               ),
             ),
           );
@@ -418,7 +401,6 @@ class _StaffPageState extends State<StaffPage> {
         docs.sort((a, b) {
           final aNumber = getTicketNumber(a.data());
           final bNumber = getTicketNumber(b.data());
-
           return aNumber.compareTo(bNumber);
         });
 
@@ -431,8 +413,8 @@ class _StaffPageState extends State<StaffPage> {
                   selectedStatus == 'en_attente'
                       ? Icons.people_outline
                       : selectedStatus == 'en_consultation'
-                      ? Icons.medical_services_outlined
-                      : Icons.check_circle_outline,
+                          ? Icons.medical_services_outlined
+                          : Icons.check_circle_outline,
                   size: 70,
                   color: Colors.grey,
                 ),
@@ -441,8 +423,8 @@ class _StaffPageState extends State<StaffPage> {
                   selectedStatus == 'en_attente'
                       ? 'Aucun patient en attente'
                       : selectedStatus == 'en_consultation'
-                      ? 'Aucun patient en consultation'
-                      : 'Aucune consultation terminée',
+                          ? 'Aucun patient en consultation'
+                          : 'Aucune consultation terminée',
                   style: const TextStyle(
                     fontSize: 17,
                     color: Colors.grey,
@@ -505,6 +487,18 @@ class _StaffPageState extends State<StaffPage> {
         ),
         backgroundColor: const Color(0xFF168AAD),
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: 'Déconnexion',
+            onPressed: () async {
+              await FirebaseAuth.instance.signOut();
+              if (context.mounted) {
+                Navigator.popUntil(context, (route) => route.isFirst);
+              }
+            },
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -538,8 +532,7 @@ class _StaffPageState extends State<StaffPage> {
                             consultationSnapshot.data?.docs.length ?? 0;
 
                         return StreamBuilder<
-                          QuerySnapshot<Map<String, dynamic>>
-                        >(
+                            QuerySnapshot<Map<String, dynamic>>>(
                           stream: firestore
                               .collection('tickets')
                               .where('statut', isEqualTo: 'termine')
