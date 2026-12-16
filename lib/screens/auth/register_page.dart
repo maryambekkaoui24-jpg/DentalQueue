@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -22,16 +23,35 @@ class _RegisterPageState extends State<RegisterPage> {
   Future<void> createAccount() async {
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => loading = true);
+    setState(() {
+      loading = true;
+    });
 
     try {
-      UserCredential credential = await FirebaseAuth.instance
-          .createUserWithEmailAndPassword(
-            email: emailController.text.trim(),
-            password: passwordController.text.trim(),
-          );
+      final email = emailController.text.trim();
+      final name = nameController.text.trim();
+      final phone = phoneController.text.trim();
+      final password = passwordController.text.trim();
 
-      await credential.user!.updateDisplayName(nameController.text.trim());
+      final credential = await FirebaseAuth.instance
+          .createUserWithEmailAndPassword(email: email, password: password);
+
+      final user = credential.user;
+
+      if (user == null) {
+        throw Exception('Utilisateur non créé');
+      }
+
+      await user.updateDisplayName(name);
+
+      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+        'uid': user.uid,
+        'nom': name,
+        'email': email,
+        'telephone': phone,
+        'role': 'patient',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
 
       if (!mounted) return;
 
@@ -60,12 +80,15 @@ class _RegisterPageState extends State<RegisterPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Erreur : $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erreur : $e'), backgroundColor: Colors.red),
+        );
       }
     } finally {
       if (mounted) {
-        setState(() => loading = false);
+        setState(() {
+          loading = false;
+        });
       }
     }
   }
@@ -96,14 +119,11 @@ class _RegisterPageState extends State<RegisterPage> {
             children: [
               const Icon(Icons.person_add, size: 75, color: Color(0xFF168AAD)),
               const SizedBox(height: 15),
-
               const Text(
                 'Créer un compte',
                 style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
               ),
-
               const SizedBox(height: 30),
-
               TextFormField(
                 controller: nameController,
                 decoration: const InputDecoration(
@@ -111,13 +131,14 @@ class _RegisterPageState extends State<RegisterPage> {
                   prefixIcon: Icon(Icons.person),
                   border: OutlineInputBorder(),
                 ),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Entrez votre nom'
-                    : null,
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Entrez votre nom';
+                  }
+                  return null;
+                },
               ),
-
               const SizedBox(height: 18),
-
               TextFormField(
                 controller: emailController,
                 keyboardType: TextInputType.emailAddress,
@@ -134,9 +155,7 @@ class _RegisterPageState extends State<RegisterPage> {
                   return null;
                 },
               ),
-
               const SizedBox(height: 18),
-
               TextFormField(
                 controller: phoneController,
                 keyboardType: TextInputType.phone,
@@ -145,13 +164,14 @@ class _RegisterPageState extends State<RegisterPage> {
                   prefixIcon: Icon(Icons.phone),
                   border: OutlineInputBorder(),
                 ),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Entrez votre téléphone'
-                    : null,
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Entrez votre téléphone';
+                  }
+                  return null;
+                },
               ),
-
               const SizedBox(height: 18),
-
               TextFormField(
                 controller: passwordController,
                 obscureText: true,
@@ -160,13 +180,14 @@ class _RegisterPageState extends State<RegisterPage> {
                   prefixIcon: Icon(Icons.lock),
                   border: OutlineInputBorder(),
                 ),
-                validator: (value) => value == null || value.length < 6
-                    ? 'Minimum 6 caractères'
-                    : null,
+                validator: (value) {
+                  if (value == null || value.length < 6) {
+                    return 'Minimum 6 caractères';
+                  }
+                  return null;
+                },
               ),
-
               const SizedBox(height: 18),
-
               TextFormField(
                 controller: confirmController,
                 obscureText: true,
@@ -175,13 +196,14 @@ class _RegisterPageState extends State<RegisterPage> {
                   prefixIcon: Icon(Icons.lock),
                   border: OutlineInputBorder(),
                 ),
-                validator: (value) => value != passwordController.text
-                    ? 'Les mots de passe ne correspondent pas'
-                    : null,
+                validator: (value) {
+                  if (value != passwordController.text) {
+                    return 'Les mots de passe ne correspondent pas';
+                  }
+                  return null;
+                },
               ),
-
               const SizedBox(height: 30),
-
               SizedBox(
                 width: double.infinity,
                 height: 55,
@@ -190,6 +212,9 @@ class _RegisterPageState extends State<RegisterPage> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF168AAD),
                     foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   child: loading
                       ? const CircularProgressIndicator(color: Colors.white)
