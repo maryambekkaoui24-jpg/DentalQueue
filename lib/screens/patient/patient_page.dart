@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import '../../services/notification_service.dart';
+import '../../services/queue_push_service.dart';
 
 class PatientPage extends StatelessWidget {
   const PatientPage({super.key});
@@ -27,6 +27,7 @@ class PatientPage extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.logout, color: Colors.white),
             onPressed: () async {
+              await QueuePushService.disconnect();
               await FirebaseAuth.instance.signOut();
               if (!context.mounted) return;
               Navigator.pushNamedAndRemoveUntil(context, '/', (_) => false);
@@ -729,14 +730,10 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? ticketSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? servingSub;
 
-  bool notifiedSoon = false;
-  bool notifiedNow = false;
 
   @override
   void initState() {
     super.initState();
-
-    NotificationService.init();
 
     final firestore = FirebaseFirestore.instance;
 
@@ -751,7 +748,7 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
               ticket = snap.data();
               loaded = true;
             });
-            checkNotifications();
+
           },
           onError: (e) {
             if (!mounted) return;
@@ -773,7 +770,7 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
             setState(() {
               served = v is num ? v.toInt() : 0;
             });
-            checkNotifications();
+
           }, onError: (_) {});
     }
   }
@@ -814,41 +811,6 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
     final h = minutes ~/ 60;
     final m = minutes % 60;
     return m == 0 ? '$h h' : '$h h ${m.toString().padLeft(2, '0')} min';
-  }
-
-  void checkNotifications() {
-    if (ticket == null) return;
-
-    if (status == 'en_consultation') {
-      if (!notifiedNow) {
-        notifiedNow = true;
-        NotificationService.show(
-          id: number * 10 + 2,
-          title: 'C’est votre tour !',
-          body:
-              'Ticket ${widget.ticketNumber} : veuillez vous présenter à la salle de consultation.',
-        );
-      }
-      return;
-    }
-
-    if (status == 'en_attente' &&
-        isToday &&
-        ahead <= notifyWhenAhead &&
-        !notifiedSoon) {
-      notifiedSoon = true;
-
-      final body = ahead == 0
-          ? 'Vous êtes le prochain patient. Rendez-vous au cabinet.'
-          : 'Il reste $ahead patient${ahead > 1 ? 's' : ''} avant vous '
-                '(environ ${formatMinutes(estimatedMinutes)}).';
-
-      NotificationService.show(
-        id: number * 10 + 1,
-        title: 'Votre tour approche',
-        body: body,
-      );
-    }
   }
 
   String get formattedDate {

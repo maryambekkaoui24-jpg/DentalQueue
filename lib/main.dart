@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'firebase_options.dart';
+import 'services/queue_push_service.dart';
 import 'screens/auth/login_page.dart';
 import 'screens/staff/staff_login_page.dart';
 import 'screens/patient/patient_page.dart';
@@ -15,6 +18,7 @@ void main() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   runApp(const DentalQueueApp());
+  unawaited(QueuePushService.start());
 }
 
 class DentalQueueApp extends StatelessWidget {
@@ -83,6 +87,7 @@ class _SessionStartPageState extends State<SessionStartPage> {
                   ),
                   TextButton(
                     onPressed: () async {
+                      await QueuePushService.disconnect();
                       await FirebaseAuth.instance.signOut();
                       if (mounted) setState(() => _page = _resolvePage());
                     },

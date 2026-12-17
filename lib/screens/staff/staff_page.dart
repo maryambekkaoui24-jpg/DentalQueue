@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../services/queue_push_service.dart';
+
 class StaffPage extends StatefulWidget {
   const StaffPage({super.key});
 
@@ -614,6 +616,7 @@ class _StaffPageState extends State<StaffPage> {
           IconButton(
             icon: const Icon(Icons.logout),
             onPressed: () async {
+              await QueuePushService.disconnect();
               await FirebaseAuth.instance.signOut();
               if (!context.mounted) return;
               Navigator.pushNamedAndRemoveUntil(context, '/', (_) => false);
