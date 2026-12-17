@@ -15,7 +15,7 @@ class NotificationService {
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       );
 
-      await _plugin.initialize(settings);
+      await _plugin.initialize(settings: settings);
 
       await _plugin
           .resolvePlatformSpecificImplementation<
@@ -47,7 +47,12 @@ class NotificationService {
         ),
       );
 
-      await _plugin.show(id, title, body, details);
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: details,
+      );
     } catch (e) {
       debugPrint('Notification show error: $e');
     }
