@@ -1,4 +1,9 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -36,6 +41,80 @@ class _StaffPageState extends State<StaffPage> {
         .where('statut', isEqualTo: status);
   }
 
+  bool exporting = false;
+
+  String csvCell(Object? value) {
+    var text = (value?.toString() ?? '').replaceAll(RegExp(r'[\r\n]+'), ' ');
+    if (RegExp(r'^\s*[=+\-@]').hasMatch(text) || text.startsWith('\t')) {
+      text = "'$text";
+    }
+    return '"${text.replaceAll('"', '""')}"';
+  }
+
+  String exportTimestamp(Object? value) =>
+      value is Timestamp ? value.toDate().toUtc().toIso8601String() : '';
+
+  Future<void> exportDay() async {
+    if (exporting) return;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    final date = dayKey;
+    setState(() => exporting = true);
+    try {
+      final staff = await firestore.collection('staff').doc(uid)
+          .get(const GetOptions(source: Source.server));
+      if (!staff.exists) throw StateError('Accès personnel requis.');
+      final snapshot = await firestore.collection('tickets')
+          .where('dateKey', isEqualTo: date)
+          .get(const GetOptions(source: Source.server));
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+      if (snapshot.docs.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Aucun rendez-vous pour cette date.')),
+        );
+        return;
+      }
+      final docs = snapshot.docs.toList()
+        ..sort((a, b) => getTicketNumber(a.data()).compareTo(getTicketNumber(b.data())));
+      final rows = <List<Object?>>[
+        ['Ticket', 'Patient', 'Téléphone', 'E-mail', 'Jour du rendez-vous',
+         'Statut', 'Réservé le (UTC)', 'Consultation début (UTC)',
+         'Consultation fin (UTC)', 'Annulé le (UTC)'],
+        for (final doc in docs)
+          [
+            'DQ-${getTicketNumber(doc.data()).toString().padLeft(3, '0')}',
+            doc.data()['nom'],
+            doc.data()['telephone'],
+            doc.data()['email'],
+            date,
+            getStatusLabel(doc.data()['statut']?.toString() ?? ''),
+            exportTimestamp(doc.data()['createdAt']),
+            exportTimestamp(doc.data()['consultationStartedAt']),
+            exportTimestamp(doc.data()['consultationCompletedAt']),
+            exportTimestamp(doc.data()['cancelledAt']),
+          ],
+      ];
+      final csv = rows.map((row) => row.map(csvCell).join(';')).join('\r\n');
+      final result = await FilePicker.saveFile(
+        fileName: 'DentalQueue-$date.csv',
+        bytes: Uint8List.fromList(utf8.encode('\uFEFF$csv\r\n')),
+        mimeType: 'text/csv',
+        dialogTitle: 'Enregistrer l’historique du cabinet',
+      );
+      if (!mounted || result == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Historique enregistré.')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Export impossible. Vérifiez votre accès et votre connexion.')),
+      );
+    } finally {
+      if (mounted) setState(() => exporting = false);
+    }
+  }
+
   Future<void> pickDay() async {
     final now = DateTime.now();
 
@@ -56,34 +135,15 @@ class _StaffPageState extends State<StaffPage> {
     }
   }
 
-  Future<void> markServing(String dateKey, int number) async {
-    final ref = firestore.collection('counters').doc('serving_$dateKey');
-
-    await firestore.runTransaction((tx) async {
-      final snap = await tx.get(ref);
-      final current = (snap.data()?['value'] as num?)?.toInt() ?? 0;
-
-      if (number > current) {
-        tx.set(ref, {'value': number}, SetOptions(merge: true));
-      }
-    });
-  }
-
   Future<void> updateTicketStatus(
     QueryDocumentSnapshot<Map<String, dynamic>> document,
     String status,
   ) async {
     try {
-      final data = document.data();
-
-      await firestore.collection('tickets').doc(document.id).update({
-        'statut': status,
+      await FirebaseFunctions.instance.httpsCallable('changeStaffTicketStatus').call({
+        'ticketId': document.id,
+        'status': status,
       });
-
-      if (status == 'en_consultation') {
-        final key = (data['dateKey'] as String?) ?? dayKey;
-        await markServing(key, getTicketNumber(data));
-      }
 
       if (!mounted) return;
 
@@ -181,6 +241,8 @@ class _StaffPageState extends State<StaffPage> {
         return 'En consultation';
       case 'termine':
         return 'Terminé';
+      case 'annule':
+        return 'Annulé';
       default:
         return status;
     }
@@ -616,10 +678,12 @@ class _StaffPageState extends State<StaffPage> {
           IconButton(
             icon: const Icon(Icons.logout),
             onPressed: () async {
+              final navigator = Navigator.of(context);
               await QueuePushService.disconnect();
               await FirebaseAuth.instance.signOut();
               if (!context.mounted) return;
               Navigator.pushNamedAndRemoveUntil(context, '/', (_) => false);
+              navigator.popUntil((route) => route.isFirst);
             },
           ),
         ],
@@ -655,6 +719,15 @@ class _StaffPageState extends State<StaffPage> {
                         fontSize: 15,
                       ),
                     ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: exporting ? null : exportDay,
+                    icon: const Icon(Icons.download),
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                    label: const Text('Exporter le jour'),
                   ),
                 ),
                 Row(

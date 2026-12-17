@@ -75,6 +75,68 @@ exports.updateQueuePositions = onDocumentWritten(
   }
 );
 
+function ticketReference(request) {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Connexion requise.");
+  const id = request.data?.ticketId;
+  if (typeof id !== "string" || !/^[A-Za-z0-9]{20}$/.test(id)) {
+    throw new HttpsError("invalid-argument", "Ticket invalide.");
+  }
+  return db.collection("tickets").doc(id);
+}
+
+exports.cancelPatientTicket = onCall(async (request) => {
+  const ref = ticketReference(request);
+  await db.runTransaction(async (tx) => {
+    const ticket = await tx.get(ref);
+    if (!ticket.exists || ticket.get("userId") !== request.auth.uid) {
+      throw new HttpsError("permission-denied", "Ce ticket ne vous appartient pas.");
+    }
+    const status = ticket.get("statut");
+    if (status === "annule") return;
+    if (status !== "en_attente") {
+      throw new HttpsError("failed-precondition", "Ce ticket n’est plus en attente.");
+    }
+    tx.update(ref, { statut: "annule", cancelledAt: FieldValue.serverTimestamp() });
+  });
+  return { ok: true };
+});
+
+exports.changeStaffTicketStatus = onCall(async (request) => {
+  const ref = ticketReference(request);
+  const status = request.data?.status;
+  if (!["en_consultation", "termine"].includes(status)) {
+    throw new HttpsError("invalid-argument", "Statut invalide.");
+  }
+  await db.runTransaction(async (tx) => {
+    const staff = await tx.get(db.collection("staff").doc(request.auth.uid));
+    if (!staff.exists) throw new HttpsError("permission-denied", "Accès personnel requis.");
+    const ticket = await tx.get(ref);
+    if (!ticket.exists) throw new HttpsError("not-found", "Ticket introuvable.");
+    const previous = ticket.get("statut");
+    const expected = status === "en_consultation" ? "en_attente" : "en_consultation";
+    if (previous === status) return;
+    if (previous !== expected) {
+      throw new HttpsError("failed-precondition", "Le statut du ticket a changé.");
+    }
+
+    if (status === "en_consultation") {
+      const day = ticket.get("dateKey");
+      const number = ticket.get("ticketNumber");
+      if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+          !Number.isInteger(number) || number < 1) {
+        throw new HttpsError("failed-precondition", "Ce ticket n’a pas de date ou de numéro valide.");
+      }
+      const serving = db.collection("counters").doc("serving_" + day);
+      const counter = await tx.get(serving);
+      if (number > (counter.data()?.value ?? 0)) tx.set(serving, { value: number }, { merge: true });
+      tx.update(ref, { statut: status, consultationStartedAt: FieldValue.serverTimestamp() });
+    } else {
+      tx.update(ref, { statut: status, consultationCompletedAt: FieldValue.serverTimestamp() });
+    }
+  });
+  return { ok: true };
+});
+
 function deviceRef(request) {
   if (!request.auth) throw new HttpsError("unauthenticated", "Connexion requise.");
   const fid = request.data?.fid;

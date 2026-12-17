@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 
 import '../../services/queue_push_service.dart';
 
@@ -516,6 +517,8 @@ class MyTicketsPage extends StatelessWidget {
         return 'En consultation';
       case 'termine':
         return 'Terminé';
+      case 'annule':
+        return 'Annulé';
       default:
         return status;
     }
@@ -529,6 +532,8 @@ class MyTicketsPage extends StatelessWidget {
         return Colors.blue;
       case 'termine':
         return Colors.green;
+      case 'annule':
+        return Colors.grey;
       default:
         return Colors.grey;
     }
@@ -794,6 +799,8 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
   String get status => ticket?['statut']?.toString() ?? 'en_attente';
 
   int get ahead {
+    final recalculated = ticket?['patientsAvant'];
+    if (recalculated is num) return recalculated.toInt();
     final a = number - served - 1;
     return a < 0 ? 0 : a;
   }
@@ -828,6 +835,8 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
         return 'En consultation';
       case 'termine':
         return 'Consultation terminée';
+      case 'annule':
+        return 'Annulé';
       default:
         return status;
     }
@@ -841,6 +850,8 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
         return Colors.blue;
       case 'termine':
         return Colors.green;
+      case 'annule':
+        return Colors.grey;
       default:
         return Colors.grey;
     }
@@ -938,6 +949,47 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
     );
   }
 
+  bool cancellingTicket = false;
+
+  Future<void> cancelAppointment() async {
+    if (cancellingTicket) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Annuler le rendez-vous ?'),
+        content: const Text('Le ticket restera dans votre historique.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Garder le ticket'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Annuler le ticket'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => cancellingTicket = true);
+    try {
+      await FirebaseFunctions.instance.httpsCallable('cancelPatientTicket').call({
+        'ticketId': widget.ticketId,
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Rendez-vous annulé.')),
+      );
+    } on FirebaseFunctionsException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message ?? 'Impossible d’annuler le ticket.')),
+      );
+    } finally {
+      if (mounted) setState(() => cancellingTicket = false);
+    }
+  }
+
   Widget buildTicketContent(BuildContext context, Map<String, dynamic> data) {
     final currentStatus = data['statut']?.toString() ?? 'en_attente';
 
@@ -974,6 +1026,8 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
                     ? 'Consultation terminée !'
                     : isCalled
                     ? "C'est votre tour !"
+                    : currentStatus == 'annule'
+                    ? 'Rendez-vous annulé'
                     : 'Rendez-vous confirmé !',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
@@ -1068,7 +1122,15 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
                   ),
                 ),
 
-              if (currentStatus == 'en_attente') buildQueueBox(data),
+              if (currentStatus == 'en_attente') ...[
+                buildQueueBox(data),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: cancellingTicket ? null : cancelAppointment,
+                  icon: const Icon(Icons.event_busy),
+                  label: const Text('Annuler le ticket'),
+                ),
+              ],
 
               const SizedBox(height: 25),
               const Align(
