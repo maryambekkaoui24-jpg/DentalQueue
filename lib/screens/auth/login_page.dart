@@ -16,6 +16,7 @@ class _LoginPageState extends State<LoginPage> {
   final passwordController = TextEditingController();
 
   bool loading = false;
+  bool hidePassword = true;
 
   Future<void> login() async {
     if (emailController.text.trim().isEmpty ||
@@ -36,9 +37,10 @@ class _LoginPageState extends State<LoginPage> {
 
       if (!mounted) return;
 
-      Navigator.pushReplacement(
+      Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (context) => const PatientPage()),
+        MaterialPageRoute(builder: (_) => const PatientPage()),
+        (_) => false,
       );
     } on FirebaseAuthException catch (e) {
       String message = 'Erreur de connexion';
@@ -106,11 +108,20 @@ class _LoginPageState extends State<LoginPage> {
 
             TextField(
               controller: passwordController,
-              obscureText: true,
-              decoration: const InputDecoration(
+              obscureText: hidePassword,
+              decoration: InputDecoration(
                 labelText: 'Mot de passe',
-                prefixIcon: Icon(Icons.lock),
-                border: OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.lock),
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: hidePassword
+                      ? 'Afficher le mot de passe'
+                      : 'Masquer le mot de passe',
+                  icon: Icon(
+                    hidePassword ? Icons.visibility : Icons.visibility_off,
+                  ),
+                  onPressed: () => setState(() => hidePassword = !hidePassword),
+                ),
               ),
             ),
 

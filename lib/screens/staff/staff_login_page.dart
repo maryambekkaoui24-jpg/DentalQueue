@@ -58,9 +58,10 @@ class _StaffLoginPageState extends State<StaffLoginPage> {
 
       if (!mounted) return;
 
-      Navigator.pushReplacement(
+      Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (context) => const StaffPage()),
+        MaterialPageRoute(builder: (_) => const StaffPage()),
+        (_) => false,
       );
     } on FirebaseAuthException catch (e) {
       String message = 'Erreur de connexion';

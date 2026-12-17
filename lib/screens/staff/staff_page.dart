@@ -614,9 +614,9 @@ class _StaffPageState extends State<StaffPage> {
           IconButton(
             icon: const Icon(Icons.logout),
             onPressed: () async {
-              final navigator = Navigator.of(context);
               await FirebaseAuth.instance.signOut();
-              navigator.popUntil((route) => route.isFirst);
+              if (!context.mounted) return;
+              Navigator.pushNamedAndRemoveUntil(context, '/', (_) => false);
             },
           ),
         ],
