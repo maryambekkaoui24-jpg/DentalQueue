@@ -1,30 +1,36 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:dental_queue/main.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
+  testWidgets('Affiche la page d accueil DentalQueue', (tester) async {
     await tester.pumpWidget(const DentalQueueApp());
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.text('DentalQueue'), findsOneWidget);
+    expect(find.text('Bienvenue dans DentalQueue'), findsOneWidget);
+    expect(find.text('Espace Patient'), findsOneWidget);
+    expect(find.text('Espace Personnel'), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  testWidgets('Ouvre la connexion Patient au clic', (tester) async {
+    await tester.pumpWidget(const DentalQueueApp());
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    final patientButton = find.text('Espace Patient');
+    await tester.ensureVisible(patientButton);
+    await tester.tap(patientButton);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Connexion Patient'), findsOneWidget);
+  });
+
+  testWidgets('Ouvre la connexion Personnel au clic', (tester) async {
+    await tester.pumpWidget(const DentalQueueApp());
+
+    final staffButton = find.text('Espace Personnel');
+    await tester.ensureVisible(staffButton);
+    await tester.tap(staffButton);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Connexion Personnel'), findsOneWidget);
   });
 }
