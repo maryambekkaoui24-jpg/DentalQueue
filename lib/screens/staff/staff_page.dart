@@ -373,24 +373,28 @@ class _StaffPageState extends State<StaffPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 65,
-                height: 65,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE5F5FA),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Center(
-                  child: Text(
-                    ticketNumber.toString().padLeft(3, '0'),
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF168AAD),
-                    ),
-                  ),
-                ),
-              ),
+                            Container(
+                              width: 65,
+                              height: 65,
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE5F5FA),
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'DQ-${ticketNumber.toString().padLeft(3, '0')}',
+                                  maxLines: 1,
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF168AAD),
+                                  ),
+                                ),
+                              ),
+                            ),
               const SizedBox(width: 15),
               Expanded(
                 child: Column(
@@ -646,23 +650,43 @@ class _StaffPageState extends State<StaffPage> {
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 5),
-        child: ElevatedButton.icon(
+        child: ElevatedButton(
           onPressed: () {
             setState(() {
               selectedStatus = status;
             });
           },
-          icon: Icon(icon, size: 19),
-          label: Text(label, textAlign: TextAlign.center),
           style: ElevatedButton.styleFrom(
             backgroundColor: selected ? const Color(0xFF168AAD) : Colors.white,
             foregroundColor: selected ? Colors.white : const Color(0xFF168AAD),
             elevation: selected ? 3 : 0,
             side: const BorderSide(color: Color(0xFF168AAD)),
-            padding: const EdgeInsets.symmetric(vertical: 14),
+            minimumSize: const Size(0, 58),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(15),
             ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Icon(icon, size: 17),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -812,6 +836,7 @@ class _StaffPageState extends State<StaffPage> {
                   Icons.medical_services,
                 ),
                 buildStatusButton('termine', 'Terminés', Icons.check_circle),
+                buildStatusButton('annule', 'Annulés', Icons.cancel_outlined),
               ],
             ),
           ),
