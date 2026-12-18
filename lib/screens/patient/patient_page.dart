@@ -5,7 +5,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../data/tickets/firestore_ticket_cancellation.dart';
+import '../../data/tickets/firestore_ticket_reservation.dart';
 import '../../domain/tickets/ticket_cancellation.dart';
+import '../../domain/tickets/ticket_reservation.dart';
 import '../../presentation/tickets/ticket_cancellation_dialog.dart';
 import '../../services/queue_push_service.dart';
 
@@ -265,13 +267,19 @@ class _CalendarPageState extends State<CalendarPage> {
     }
   }
 
+  final TicketReservation _ticketReservation = const FirestoreTicketReservation();
+
   Future<void> confirmAppointment() async {
-    if (selectedDate == null || isLoading) return;
+    final date = selectedDate;
+    if (date == null || isLoading) return;
 
-    final name = nameController.text.trim();
-    final phone = phoneController.text.trim();
+    final request = TicketReservationRequest(
+      date: date,
+      name: nameController.text,
+      phone: phoneController.text,
+    );
 
-    if (name.isEmpty || phone.isEmpty) {
+    if (!request.hasContact) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Veuillez saisir votre nom et votre téléphone.'),
@@ -280,71 +288,31 @@ class _CalendarPageState extends State<CalendarPage> {
       return;
     }
 
-    final user = FirebaseAuth.instance.currentUser;
-
-    if (user == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Veuillez vous connecter.')));
-      return;
-    }
-
     setState(() => isLoading = true);
 
     try {
-      final firestore = FirebaseFirestore.instance;
-      final d = selectedDate!;
-
-      final appointmentDate = DateTime(d.year, d.month, d.day);
-
-      final dateKey =
-          '${d.year}-'
-          '${d.month.toString().padLeft(2, '0')}-'
-          '${d.day.toString().padLeft(2, '0')}';
-
-      final counterRef = firestore
-          .collection('counters')
-          .doc('tickets_$dateKey');
-
-      final ticketRef = firestore.collection('tickets').doc();
-
-      final number = await firestore.runTransaction<int>((transaction) async {
-        final counterSnapshot = await transaction.get(counterRef);
-
-        final next =
-            ((counterSnapshot.data()?['value'] as num?)?.toInt() ?? 0) + 1;
-
-        transaction.set(counterRef, {'value': next}, SetOptions(merge: true));
-
-        transaction.set(ticketRef, {
-          'ticketNumber': next,
-          'date': Timestamp.fromDate(appointmentDate),
-          'dateKey': dateKey,
-          'nom': name,
-          'telephone': phone,
-          'email': user.email ?? '',
-          'statut': 'en_attente',
-          'userId': user.uid,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-
-        return next;
-      });
-
+      final receipt = await _ticketReservation.reserve(request);
       if (!mounted) return;
 
       setState(() => isLoading = false);
+
+      if (receipt == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Veuillez vous connecter.')),
+        );
+        return;
+      }
 
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => AppointmentTicketPage(
-            ticketNumber: 'DQ-${number.toString().padLeft(3, '0')}',
-            appointmentDate: appointmentDate,
+            ticketNumber: receipt.ticketLabel,
+            appointmentDate: request.date,
             address: cabinetAddress,
-            position: number,
-            ticketId: ticketRef.id,
-            dateKey: dateKey,
+            position: receipt.number,
+            ticketId: receipt.ticketId,
+            dateKey: request.dateKey,
           ),
         ),
       );
