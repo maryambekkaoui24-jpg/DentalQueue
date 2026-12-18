@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -140,13 +139,32 @@ class _StaffPageState extends State<StaffPage> {
     String status,
   ) async {
     try {
-      await FirebaseFunctions.instance.httpsCallable('changeStaffTicketStatus').call({
-        'ticketId': document.id,
-        'status': status,
+      final ref = document.reference;
+      final calling = status == 'en_consultation';
+      final expected = calling ? 'en_attente' : 'en_consultation';
+
+      await firestore.runTransaction<void>((tx) async {
+        final ticket = await tx.get(ref);
+        final data = ticket.data();
+        if (data == null || data['statut'] != expected) {
+          throw StateError('Le ticket a changé de statut. Réessayez.');
+        }
+
+        if (calling) {
+          final key = (data['dateKey'] as String?) ?? dayKey;
+          final number = getTicketNumber(data);
+          final counterRef = firestore.collection('counters').doc('serving_$key');
+          final counter = await tx.get(counterRef);
+          final current = (counter.data()?['value'] as num?)?.toInt() ?? 0;
+          if (number > current) {
+            tx.set(counterRef, {'value': number}, SetOptions(merge: true));
+          }
+        }
+
+        tx.update(ref, {'statut': status});
       });
 
       if (!mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -159,7 +177,6 @@ class _StaffPageState extends State<StaffPage> {
       );
     } catch (e) {
       if (!mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Erreur : $e'), backgroundColor: Colors.red),
       );
