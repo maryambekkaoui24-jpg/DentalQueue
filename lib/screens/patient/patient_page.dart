@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 
 import '../../services/queue_push_service.dart';
 
@@ -970,20 +969,51 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted || cancellingTicket) return;
+
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Reconnectez-vous pour annuler.')),
+      );
+      return;
+    }
+
     setState(() => cancellingTicket = true);
     try {
-      await FirebaseFunctions.instance.httpsCallable('cancelPatientTicket').call({
-        'ticketId': widget.ticketId,
+      final firestore = FirebaseFirestore.instance;
+      final ref = firestore.collection('tickets').doc(widget.ticketId);
+      final cancelled = await firestore.runTransaction<bool>((transaction) async {
+        final snapshot = await transaction.get(ref);
+        final data = snapshot.data();
+        if (data == null ||
+            data['userId'] != uid ||
+            data['statut'] != 'en_attente') {
+          return false;
+        }
+        transaction.update(ref, {
+          'statut': 'annule',
+          'cancelledAt': FieldValue.serverTimestamp(),
+        });
+        return true;
       });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Rendez-vous annulé.')),
+        SnackBar(
+          content: Text(
+            cancelled
+                ? 'Rendez-vous annulé.'
+                : 'Ce ticket ne peut plus être annulé.',
+          ),
+        ),
       );
-    } on FirebaseFunctionsException catch (error) {
+    } on FirebaseException catch (error) {
       if (!mounted) return;
+      final message = error.code == 'permission-denied'
+          ? 'Annulation non autorisée.'
+          : 'Impossible d’annuler le ticket. Réessayez.';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message ?? 'Impossible d’annuler le ticket.')),
+        SnackBar(content: Text(message)),
       );
     } finally {
       if (mounted) setState(() => cancellingTicket = false);
