@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../data/tickets/firestore_ticket_cancellation.dart';
+import '../../domain/tickets/ticket_cancellation.dart';
+import '../../presentation/tickets/ticket_cancellation_dialog.dart';
 import '../../services/queue_push_service.dart';
 
 import '../../services/notification_service.dart';
@@ -1004,72 +1007,21 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage>
     );
   }
 
+  final TicketCancellation _ticketCancellation =
+      const FirestoreTicketCancellation();
   bool cancellingTicket = false;
 
   Future<void> cancelAppointment() async {
     if (cancellingTicket) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Annuler le rendez-vous ?'),
-        content: const Text('Le ticket restera dans votre historique.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Garder le ticket'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Annuler le ticket'),
-          ),
-        ],
-      ),
-    );
+    final confirmed = await showTicketCancellationDialog(context);
     if (confirmed != true || !mounted || cancellingTicket) return;
-
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Reconnectez-vous pour annuler.')),
-      );
-      return;
-    }
 
     setState(() => cancellingTicket = true);
     try {
-      final firestore = FirebaseFirestore.instance;
-      final ref = firestore.collection('tickets').doc(widget.ticketId);
-      final cancelled = await firestore.runTransaction<bool>((transaction) async {
-        final snapshot = await transaction.get(ref);
-        final data = snapshot.data();
-        if (data == null ||
-            data['userId'] != uid ||
-            data['statut'] != 'en_attente') {
-          return false;
-        }
-        transaction.update(ref, {
-          'statut': 'annule',
-          'cancelledAt': FieldValue.serverTimestamp(),
-        });
-        return true;
-      });
+      final result = await _ticketCancellation.cancel(widget.ticketId);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            cancelled
-                ? 'Rendez-vous annulé.'
-                : 'Ce ticket ne peut plus être annulé.',
-          ),
-        ),
-      );
-    } on FirebaseException catch (error) {
-      if (!mounted) return;
-      final message = error.code == 'permission-denied'
-          ? 'Annulation non autorisée.'
-          : 'Impossible d’annuler le ticket. Réessayez.';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
+        SnackBar(content: Text(ticketCancellationMessage(result))),
       );
     } finally {
       if (mounted) setState(() => cancellingTicket = false);
