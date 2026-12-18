@@ -6,6 +6,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../data/tickets/firestore_staff_ticket_queue.dart';
+import '../../domain/tickets/staff_ticket_queue.dart';
 import '../../services/queue_push_service.dart';
 
 class StaffPage extends StatefulWidget {
@@ -134,41 +136,24 @@ class _StaffPageState extends State<StaffPage> {
     }
   }
 
+  final StaffTicketQueue _ticketQueue = const FirestoreStaffTicketQueue();
+
   Future<void> updateTicketStatus(
-    QueryDocumentSnapshot<Map<String, dynamic>> document,
-    String status,
+    String ticketId,
+    StaffTicketAction action,
   ) async {
     try {
-      final ref = document.reference;
-      final calling = status == 'en_consultation';
-      final expected = calling ? 'en_attente' : 'en_consultation';
-
-      await firestore.runTransaction<void>((tx) async {
-        final ticket = await tx.get(ref);
-        final data = ticket.data();
-        if (data == null || data['statut'] != expected) {
-          throw StateError('Le ticket a changé de statut. Réessayez.');
-        }
-
-        if (calling) {
-          final key = (data['dateKey'] as String?) ?? dayKey;
-          final number = getTicketNumber(data);
-          final counterRef = firestore.collection('counters').doc('serving_$key');
-          final counter = await tx.get(counterRef);
-          final current = (counter.data()?['value'] as num?)?.toInt() ?? 0;
-          if (number > current) {
-            tx.set(counterRef, {'value': number}, SetOptions(merge: true));
-          }
-        }
-
-        tx.update(ref, {'statut': status});
-      });
+      await _ticketQueue.changeStatus(
+        ticketId: ticketId,
+        fallbackDateKey: dayKey,
+        action: action,
+      );
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            status == 'en_consultation'
+            action == StaffTicketAction.callPatient
                 ? 'Patient appelé'
                 : 'Consultation terminée',
           ),
@@ -185,9 +170,9 @@ class _StaffPageState extends State<StaffPage> {
 
   Future<void> callNextPatient() async {
     try {
-      final snapshot = await ticketsQuery('en_attente').get();
+      final ticketId = await _ticketQueue.nextWaitingTicketId(dayKey);
 
-      if (snapshot.docs.isEmpty) {
+      if (ticketId == null) {
         if (!mounted) return;
 
         ScaffoldMessenger.of(context).showSnackBar(
@@ -196,16 +181,7 @@ class _StaffPageState extends State<StaffPage> {
         return;
       }
 
-      final docs = List<QueryDocumentSnapshot<Map<String, dynamic>>>.from(
-        snapshot.docs,
-      );
-
-      docs.sort(
-        (a, b) =>
-            getTicketNumber(a.data()).compareTo(getTicketNumber(b.data())),
-      );
-
-      await updateTicketStatus(docs.first, 'en_consultation');
+      await updateTicketStatus(ticketId, StaffTicketAction.callPatient);
     } catch (e) {
       if (!mounted) return;
 
@@ -218,13 +194,8 @@ class _StaffPageState extends State<StaffPage> {
     }
   }
 
-  int getTicketNumber(Map<String, dynamic> data) {
-    final value = data['ticketNumber'];
-
-    if (value is num) return value.toInt();
-
-    return 0;
-  }
+  int getTicketNumber(Map<String, dynamic> data) =>
+      queueTicketNumber(data['ticketNumber']);
 
   String getPatientName(Map<String, dynamic> data) {
     final name = data['nom']?.toString().trim() ?? '';
@@ -495,7 +466,7 @@ class _StaffPageState extends State<StaffPage> {
               height: 48,
               child: ElevatedButton.icon(
                 onPressed: () {
-                  updateTicketStatus(document, 'en_consultation');
+                  updateTicketStatus(document.id, StaffTicketAction.callPatient);
                 },
                 icon: const Icon(Icons.phone),
                 label: const Text(
@@ -517,7 +488,7 @@ class _StaffPageState extends State<StaffPage> {
               height: 48,
               child: ElevatedButton.icon(
                 onPressed: () {
-                  updateTicketStatus(document, 'termine');
+                  updateTicketStatus(document.id, StaffTicketAction.finishConsultation);
                 },
                 icon: const Icon(Icons.check),
                 label: const Text(
