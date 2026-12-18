@@ -6,6 +6,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../services/queue_push_service.dart';
 
+import '../../services/notification_service.dart';
+
 class PatientPage extends StatelessWidget {
   const PatientPage({super.key});
 
@@ -718,7 +720,8 @@ class AppointmentTicketPage extends StatefulWidget {
   State<AppointmentTicketPage> createState() => _AppointmentTicketPageState();
 }
 
-class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
+class _AppointmentTicketPageState extends State<AppointmentTicketPage>
+    with WidgetsBindingObserver {
   static const Color primaryColor = Color(0xFF087E8B);
 
   static const int minutesPerPatient = 15;
@@ -730,6 +733,9 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
   String? error;
 
   int served = 0;
+  bool _notifiedSoon = false;
+  bool _notifiedNow = false;
+  Future<void>? _notificationSetup;
 
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? ticketSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? servingSub;
@@ -738,6 +744,7 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     final firestore = FirebaseFirestore.instance;
 
@@ -752,7 +759,7 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
               ticket = snap.data();
               loaded = true;
             });
-
+            unawaited(_checkLocalNotifications());
           },
           onError: (e) {
             if (!mounted) return;
@@ -774,13 +781,22 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
             setState(() {
               served = v is num ? v.toInt() : 0;
             });
+            unawaited(_checkLocalNotifications());
 
           }, onError: (_) {});
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkLocalNotifications());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     ticketSub?.cancel();
     servingSub?.cancel();
     super.dispose();
@@ -817,6 +833,46 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
     final h = minutes ~/ 60;
     final m = minutes % 60;
     return m == 0 ? '$h h' : '$h h ${m.toString().padLeft(2, '0')} min';
+  }
+
+  bool get _canNotify =>
+      mounted &&
+      ticket != null &&
+      number > 0 &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  bool get _shouldNotifyNow =>
+      status == 'en_consultation' && !_notifiedNow;
+
+  bool get _shouldNotifySoon =>
+      status == 'en_attente' &&
+      isToday &&
+      ahead <= notifyWhenAhead &&
+      !_notifiedSoon;
+
+  Future<void> _checkLocalNotifications() async {
+    if (!_canNotify || !(_shouldNotifyNow || _shouldNotifySoon)) return;
+    await (_notificationSetup ??= NotificationService.init());
+    // The Android permission prompt can outlast the current ticket or screen.
+    if (!_canNotify) return;
+
+    if (_shouldNotifyNow) {
+      _notifiedNow = true;
+      await NotificationService.show(
+        id: number * 10 + 2,
+        title: 'C’est votre tour !',
+        body: 'Ticket ${widget.ticketNumber} : présentez-vous à la salle de consultation.',
+      );
+    } else if (_shouldNotifySoon) {
+      _notifiedSoon = true;
+      await NotificationService.show(
+        id: number * 10 + 1,
+        title: 'Votre tour approche',
+        body: ahead == 0
+            ? 'Vous êtes le prochain patient.'
+            : 'Il reste $ahead patient${ahead > 1 ? 's' : ''} avant vous.',
+      );
+    }
   }
 
   String get formattedDate {
@@ -933,7 +989,7 @@ class _AppointmentTicketPageState extends State<AppointmentTicketPage> {
             ],
             const SizedBox(height: 10),
             const Text(
-              'Vous recevrez une notification quand votre tour approche.',
+              'Gardez cet écran ouvert pour être averti quand votre tour approche.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.grey, fontSize: 12),
             ),
